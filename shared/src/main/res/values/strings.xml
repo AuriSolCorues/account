@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shared_ui_placeholder" translatable="false">shared-ui</string>
+    <string name="shared_action_delete">删除</string>
+    <string name="shared_action_cancel">取消</string>
+    <string name="shared_action_ok">确定</string>
+    <string name="shared_action_save">保存</string>
+    <string name="shared_action_show">显示</string>
+    <string name="shared_action_hide">隐藏</string>
+    <string name="shared_action_back">‹ 返回</string>
+    <string name="shared_action_normal">普通操作</string>
+    <string name="shared_action_text_action">文字操作</string>
+    <string name="shared_action_reusable_card">可复用卡片</string>
+    <string name="shared_export_dialog_title">导出加密备份？</string>
+    <string name="shared_export_dialog_body">将把当前全部账号与分组加密导出到备份文件夹。备份靠主密码加密，请牢记主密码——遗忘后备份将无法恢复。</string>
+    <string name="shared_action_confirm_export">确定导出</string>
+    <string name="shared_hint_custom_range">自定义%1$s（%2$d-%3$d）</string>
+    <string name="shared_error_number_range">请输入 %1$d-%2$d 之间的整数</string>
+    <string name="shared_password_stored_hint">已保存；留空则不修改</string>
+</resources>
