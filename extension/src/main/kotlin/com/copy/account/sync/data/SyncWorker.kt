@@ -58,7 +58,10 @@ internal class SyncWorker(
         SyncLog.sessionStart(context, modeName, range.name, remoteDir)
         try {
             checkNotLocked()
-            return runInner().also { SyncLog.sessionEnd(context, outcomeSummary(it)) }
+            return runInner().also { o ->
+                val sum = (o as? RunOutcome.Summary)?.summary
+                SyncLog.sessionEnd(context, outcomeSummary(o), details = sum?.entries ?: emptyList())
+            }
         } catch (t: Throwable) {
             SyncLog.error(context, t.message ?: t.javaClass.simpleName)
             SyncLog.sessionEnd(context, "异常中止：${t.message ?: t.javaClass.simpleName}")

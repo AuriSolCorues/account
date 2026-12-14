@@ -1,5 +1,6 @@
 package com.copy.account.page
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,8 +27,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.copy.account.R
 import androidx.compose.ui.res.stringResource
-import com.copy.account.runtime.kickExtensionSyncMode
+import com.copy.account.runtime.LogEvents
+import com.copy.account.runtime.LogEntry
 import com.copy.account.runtime.WebDavConfigVault
+import com.copy.account.runtime.kickExtensionSyncMode
+import com.copy.account.runtime.readLogs
 import com.copy.account.ui.components.AppListScreen
 import com.copy.account.ui.components.CollapsibleSection
 import com.copy.account.ui.components.TextActionButton
@@ -92,7 +96,11 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
     var lastSyncMillis by rememberSaveable { mutableStateOf(0L) }
     var message by rememberSaveable { mutableStateOf("") }
     var messageIsError by rememberSaveable { mutableStateOf(false) }
+    var connSectionExpanded by rememberSaveable { mutableStateOf(true) }
     var backupSectionExpanded by rememberSaveable { mutableStateOf(true) }
+    var logSectionExpanded by rememberSaveable { mutableStateOf(false) }
+    var openLogTime by rememberSaveable { mutableStateOf(-1L) }
+    var opLogs by remember { mutableStateOf<List<LogEntry>>(emptyList()) }
     var otherSectionExpanded by rememberSaveable { mutableStateOf(false) }
     var helpShown by rememberSaveable { mutableStateOf(false) }
     var busy by rememberSaveable { mutableStateOf(false) }
@@ -110,6 +118,8 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
         keepLatest = settings.keepLatest
         lastResult = settings.lastResult
         lastSyncMillis = settings.lastSyncMillis
+        connSectionExpanded = plain == null
+        opLogs = readLogs(context).filter { it.type == LogEvents.SYNC }.take(10)
     }
 
     AppListScreen(
@@ -133,8 +143,8 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
         item {
             CollapsibleSection(
                 title = texts["section.connection"] ?: stringResource(R.string.sync_section_connection),
-                expanded = true,
-                onToggle = {}
+                expanded = connSectionExpanded,
+                onToggle = { connSectionExpanded = !connSectionExpanded }
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -234,6 +244,30 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
                 }
             }
         }
+        if (opLogs.isNotEmpty()) {
+            item {
+                CollapsibleSection(
+                    title = stringResource(R.string.sync_oplog_title),
+                    expanded = logSectionExpanded,
+                    onToggle = {
+                        logSectionExpanded = !logSectionExpanded
+                        if (logSectionExpanded) scope.launch {
+                            opLogs = withContext(Dispatchers.IO) { readLogs(context).filter { it.type == LogEvents.SYNC }.take(10) }
+                        }
+                    }
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        opLogs.forEach { log ->
+                            OpLogRow(
+                                log = log,
+                                expanded = openLogTime == log.timeMs,
+                                onToggle = { openLogTime = if (openLogTime == log.timeMs) -1L else log.timeMs }
+                            )
+                        }
+                    }
+                }
+            }
+        }
         if (settings.extVersionName.isNotBlank()) {
             item {
                 Text(
@@ -293,6 +327,47 @@ private fun KeepLatestRow(current: Int, onChange: (Int) -> Unit) {
         }
     } else {
         TextActionButton(stringResource(R.string.sync_keep_latest_fmt, current), onClick = { editing = true })
+    }
+}
+
+@Composable
+private fun OpLogRow(log: LogEntry, expanded: Boolean, onToggle: () -> Unit) {
+    val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            Text(
+                "${fmt.format(Date(log.timeMs))} · ${log.summary}",
+                color = if (log.summary.contains("失败")) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.weight(1f)
+            )
+            if (log.details.isNotEmpty()) {
+                Text(
+                    if (expanded) "▾" else "▸",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
+        if (expanded && log.details.isNotEmpty()) {
+            Text(
+                log.details.take(50).joinToString("\n"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall
+            )
+            if (log.details.size > 50) {
+                Text(
+                    stringResource(R.string.log_details_more, log.details.size),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+        }
     }
 }
 
