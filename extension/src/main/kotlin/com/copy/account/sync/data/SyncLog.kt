@@ -49,9 +49,9 @@ internal object SyncLog {
         write(context, "sync", "任务开始：$mode · ${rangeLabel(range)} · $remoteDir")
     }
 
-    fun sessionEnd(context: Context, summary: String, failed: Boolean? = null) {
+    fun sessionEnd(context: Context, summary: String, failed: Boolean? = null, details: List<String> = emptyList()) {
         val isFailed = failed ?: (summary.startsWith("失败于") || summary.startsWith("异常中止"))
-        write(context, "sync", if (isFailed) "任务失败——$summary" else "任务完成：$summary")
+        write(context, "sync", if (isFailed) "任务失败——$summary" else "任务完成：$summary", details)
     }
 
     fun error(context: Context, message: String) {
