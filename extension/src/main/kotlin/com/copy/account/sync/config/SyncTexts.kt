@@ -8,7 +8,7 @@ internal object SyncTexts {
         "section.connection" to "网盘连接配置",
         "section.backup" to "密码文件同步",
         "section.other" to "其他文件同步",
-        "action.save" to "保存并推送",
+        "action.save" to "保存并测试",
         "action.test" to "测试连接",
         "action.sync_bidirectional" to "⇄ 双向",
         "action.mirror_local_nc" to "⇩ 云端覆盖本地",

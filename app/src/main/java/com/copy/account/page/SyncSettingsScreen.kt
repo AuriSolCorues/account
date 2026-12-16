@@ -34,6 +34,7 @@ import com.copy.account.runtime.kickExtensionSyncMode
 import com.copy.account.runtime.readLogs
 import com.copy.account.ui.components.AppListScreen
 import com.copy.account.ui.components.CollapsibleSection
+import com.copy.account.ui.components.MutableButton
 import com.copy.account.ui.components.TextActionButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -98,7 +99,7 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
     var messageIsError by rememberSaveable { mutableStateOf(false) }
     var connSectionExpanded by rememberSaveable { mutableStateOf(true) }
     var backupSectionExpanded by rememberSaveable { mutableStateOf(true) }
-    var logSectionExpanded by rememberSaveable { mutableStateOf(false) }
+    var logSectionExpanded by rememberSaveable { mutableStateOf(true) }
     var openLogTime by rememberSaveable { mutableStateOf(-1L) }
     var opLogs by remember { mutableStateOf<List<LogEntry>>(emptyList()) }
     var otherSectionExpanded by rememberSaveable { mutableStateOf(false) }
@@ -119,7 +120,7 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
         lastResult = settings.lastResult
         lastSyncMillis = settings.lastSyncMillis
         connSectionExpanded = plain == null
-        opLogs = readLogs(context).filter { it.type == LogEvents.SYNC }.take(10)
+        opLogs = readLogs(context).filter { it.type == LogEvents.SYNC && !it.summary.startsWith("任务开始") }.take(5)
     }
 
     AppListScreen(
@@ -147,31 +148,39 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
                 onToggle = { connSectionExpanded = !connSectionExpanded }
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it; message = "" },
-                        label = { Text(texts["label.url"] ?: stringResource(R.string.sync_label_url)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = user,
-                        onValueChange = { user = it; message = "" },
-                        label = { Text(texts["label.user"] ?: stringResource(R.string.sync_label_user)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it; message = ""; hasStored = hasStored || it.isNotBlank() },
-                        label = { Text(texts["label.password"] ?: stringResource(R.string.sync_label_password)) },
-                        placeholder = { if (hasStored) Text(texts["hint.password_stored"] ?: stringResource(R.string.sync_hint_password_stored), style = MaterialTheme.typography.bodySmall) else null },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MutableButton(
+                            label = texts["label.url"] ?: stringResource(R.string.sync_label_url),
+                            value = url,
+                            keyboardType = KeyboardType.Uri,
+                            modifier = Modifier.weight(1f),
+                            onConfirm = { url = it; message = "" }
+                        )
+                        MutableButton(
+                            label = stringResource(R.string.sync_keep_latest_fmt, keepLatest),
+                            value = keepLatest.toString(),
+                            numberOnly = true,
+                            validate = { (it.toIntOrNull() ?: 0) in 1..50 },
+                            modifier = Modifier.weight(1f),
+                            onConfirm = { keepLatest = (it.toIntOrNull() ?: keepLatest).coerceIn(1, 50) }
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        MutableButton(
+                            label = texts["label.user"] ?: stringResource(R.string.sync_label_user),
+                            value = user,
+                            modifier = Modifier.weight(1f),
+                            onConfirm = { user = it; message = "" }
+                        )
+                        MutableButton(
+                            label = texts["label.password"] ?: stringResource(R.string.sync_label_password),
+                            value = password,
+                            masked = true,
+                            storedHint = texts["hint.password_stored"] ?: stringResource(R.string.sync_hint_password_stored),
+                            modifier = Modifier.weight(1f),
+                            onConfirm = { password = it; message = ""; hasStored = hasStored || it.isNotBlank() }
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         TextActionButton(
                             stringResource(R.string.sync_action_save),
@@ -184,7 +193,7 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
                                         val ok = withContext(Dispatchers.IO) {
                                             runCatching {
                                                 WebDavConfigVault.saveDirect(context, url.trim(), user.trim(), password.ifBlank { "\u0000keep" }, keepLatest)
-                                                kickExtensionSyncMode(context, "BidirectionalSync", true)
+                                                kickExtensionSyncMode(context, "TestConnection", true)
                                             }.isSuccess
                                         }
                                         busy = false
@@ -218,7 +227,6 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
                         TextActionButton(texts["action.sync_bidirectional"] ?: stringResource(R.string.sync_action_sync), onClick = { runKick(context, "BidirectionalSync", true, scope) { m, e -> message = m; messageIsError = e } }, enabled = !busy, modifier = Modifier.weight(1f))
                         TextActionButton(texts["action.mirror_local_nc"] ?: stringResource(R.string.sync_action_mirror_nc), onClick = { runKick(context, "MirrorToLocal", true, scope) { m, e -> message = m; messageIsError = e } }, enabled = !busy, modifier = Modifier.weight(1f))
                     }
-                    KeepLatestRow(keepLatest) { keepLatest = it }
                     if (url.isBlank() || user.isBlank()) {
                         Text(texts["hint.unconfigured"] ?: stringResource(R.string.sync_hint_unconfigured), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
@@ -252,7 +260,7 @@ internal fun SyncSettingsScreen(onBack: () -> Unit) {
                     onToggle = {
                         logSectionExpanded = !logSectionExpanded
                         if (logSectionExpanded) scope.launch {
-                            opLogs = withContext(Dispatchers.IO) { readLogs(context).filter { it.type == LogEvents.SYNC }.take(10) }
+                            opLogs = withContext(Dispatchers.IO) { readLogs(context).filter { it.type == LogEvents.SYNC && !it.summary.startsWith("任务开始") }.take(5) }
                         }
                     }
                 ) {
@@ -304,35 +312,8 @@ private fun runKick(context: android.content.Context, mode: String, rangeBackup:
 }
 
 @Composable
-private fun KeepLatestRow(current: Int, onChange: (Int) -> Unit) {
-    var editing by remember { mutableStateOf(false) }
-    var text by remember(current) { mutableStateOf(current.toString()) }
-    if (editing) {
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it.filter(Char::isDigit).take(2) },
-                label = { Text(stringResource(R.string.sync_label_keep_latest)) },
-                singleLine = true,
-                modifier = Modifier.weight(1f)
-            )
-            TextActionButton(stringResource(R.string.action_cancel), onClick = { editing = false })
-            TextActionButton(stringResource(R.string.action_confirm), onClick = {
-                val n = text.toIntOrNull()
-                if (n != null && n in 1..50) {
-                    onChange(n)
-                    editing = false
-                }
-            })
-        }
-    } else {
-        TextActionButton(stringResource(R.string.sync_keep_latest_fmt, current), onClick = { editing = true })
-    }
-}
-
-@Composable
 private fun OpLogRow(log: LogEntry, expanded: Boolean, onToggle: () -> Unit) {
-    val fmt = remember { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()) }
+    val fmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier

@@ -40,6 +40,7 @@ import com.copy.account.data.backup.normalizeBackupLocation
 import com.copy.account.data.backup.normalizeBackupNameTag
 import com.copy.account.ui.components.AppScreen
 import com.copy.account.ui.components.CollapsibleSection
+import com.copy.account.ui.components.MutableButton
 import com.copy.account.ui.components.DangerButton
 import com.copy.account.ui.components.DeleteConfirmDialog
 import com.copy.account.ui.components.EmptyState
@@ -174,25 +175,12 @@ internal fun BackupScreen(
             CollapsibleSection(title = stringResource(R.string.backup_settings_section), expanded = directory.directoryExpanded, onToggle = directory::toggleDirectoryExpanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SettingsRow(stringResource(R.string.backup_location_row), backupLocationDisplay(directory.backupLocation), onClick = { showLocationDialog = true })
-                    val nameTagInvalid = nameTagNormalized == null
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = nameTagInput,
-                                onValueChange = { nameTagInput = it },
-                                label = { Text(stringResource(R.string.backup_name_tag_label)) },
-                                singleLine = true,
-                                isError = nameTagInvalid,
-                                supportingText = if (nameTagInvalid) {
-                                    { Text(stringResource(R.string.backup_name_tag_invalid), color = MaterialTheme.colorScheme.error) }
-                                } else {
-                                    { Text(stringResource(R.string.backup_name_tag_example)) }
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextActionButton(stringResource(R.string.action_save), enabled = !nameTagInvalid, onClick = ::saveNameTag)
-                        }
-                    }
+                    MutableButton(
+                        label = stringResource(R.string.backup_name_tag_row_fmt, directory.backupNameTag.ifBlank { stringResource(R.string.backup_name_tag_empty) }),
+                        value = nameTagInput,
+                        validate = { normalizeBackupNameTag(it) != null },
+                        onConfirm = { nameTagInput = it; saveNameTag() }
+                    )
                     if (directory.directBackup) {
                         TextActionButton(if (directory.storageAccessGranted) stringResource(R.string.backup_grant_access) else stringResource(R.string.backup_grant_all_files), directory::requestStorageAccess)
                     } else {
