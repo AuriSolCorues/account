@@ -24,13 +24,17 @@ val appVersionCode = providers.gradleProperty("account.versionCode").getOrElse(v
 val appBuildId = providers.gradleProperty("account.buildId").getOrElse(versionProps.getProperty("buildId", "0")).toInt()
 
 // ---------------- Rust KDF ----------------
+// 仓库自带预编译产物 rust/kdf/prebuilt/，平时构建直接使用，不需要 cargo/NDK。
+// 改了 rust/kdf 源码后刷新并提交：./gradlew buildRustKdfArm64-v8a buildRustKdfHost -Paccount.rustRefresh
 val rustTargets = mapOf(
     "arm64-v8a" to "aarch64-linux-android"
 )
 val hostTestTarget = "x86_64-unknown-linux-gnu"
-val hostLibDir = layout.buildDirectory.dir("rust-kdf/host-test").get().asFile
-val rustTargetDir = layout.buildDirectory.dir("rust-kdf/target").get().asFile
+val prebuiltDir = rootProject.file("rust/kdf/prebuilt")
+val hostLibDir = File(prebuiltDir, "host")
+val rustTargetDir = rootProject.file("rust/kdf/target")   // cargo 增量缓存，已 gitignore
 val rustDir = rootProject.file("rust")
+val rustRefresh = providers.gradleProperty("account.rustRefresh").isPresent()
 val cargoBin = providers.environmentVariable("CARGO").orElse(providers.gradleProperty("account.cargo").orElse("cargo")).get()
 val ndkToolchainBin: String? = run {
     val home = System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT")
@@ -43,17 +47,18 @@ val ndkToolchainBin: String? = run {
 
 rustTargets.forEach { (abi, triple) ->
     val targetDir = rustTargetDir
-    val libDir = File(layout.buildDirectory.dir("rust-kdf/jniLibs").get().asFile, abi)
-    val builtSo = File(targetDir, "$triple/release/libaccount_kdf.so")
-    val outSo = File(libDir, "libaccount_kdf.so")
+    val outSo = File(prebuiltDir, "jniLibs/$abi/libaccount_kdf.so")
     val manifest = rustDir.resolve("kdf/Cargo.toml")
+    val refresh = rustRefresh   // 局部拷贝，避免 config cache 序列化脚本引用
     tasks.register<Exec>("buildRustKdf$abi") {
         group = "build"
-        description = "cargo build rust/kdf ($abi)"
+        description = "cargo build rust/kdf ($abi) → prebuilt/jniLibs/$abi"
         inputs.dir(rustDir.resolve("kdf/src"))
         inputs.file(manifest)
         inputs.file(rustDir.resolve(".cargo/config.toml"))
         outputs.file(outSo)
+        outputs.upToDateWhen { false }   // -Paccount.rustRefresh 时强制重跑
+        onlyIf { refresh || !outSo.exists() }
         workingDir(rustDir)
         commandLine(
             cargoBin, "build", "--release",
@@ -65,16 +70,14 @@ rustTargets.forEach { (abi, triple) ->
         doFirst {
             require(toolchain != null) { "NDK toolchain not found under ANDROID_HOME/ndk/* (rust/kdf, $abi)" }
             environment("PATH", "$toolchain:${System.getenv("PATH")}")
-            libDir.mkdirs()
+            outSo.parentFile.mkdirs()
         }
         doLast {
-            builtSo.copyTo(outSo, overwrite = true)
+            File(targetDir, "$triple/release/libaccount_kdf.so").copyTo(outSo, overwrite = true)
         }
     }
 }
-android.sourceSets["main"].jniLibs.srcDir(
-    File(layout.buildDirectory.get().asFile, "rust-kdf/jniLibs")
-)
+android.sourceSets["main"].jniLibs.srcDir(File(prebuiltDir, "jniLibs"))
 tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(rustTargets.keys.map { "buildRustKdf$it" })
 }
@@ -84,14 +87,17 @@ val buildRustKdfHost = run {
     val workDir = rustDir
     val manifest = rustDir.resolve("kdf/Cargo.toml")
     val hostTriple = hostTestTarget
-    val hostLib = hostLibDir
+    val hostLib = File(prebuiltDir, "host")
     val hostTarget = rustTargetDir
+    val refresh = rustRefresh   // 局部拷贝，避免 config cache 序列化脚本引用
     tasks.register<Exec>("buildRustKdfHost") {
         group = "build"
-        description = "cargo build rust/kdf (host, unit tests only)"
+        description = "cargo build rust/kdf (host, unit tests only) → prebuilt/host"
         inputs.dir(workDir.resolve("kdf/src"))
         inputs.file(manifest)
         outputs.file(File(hostLib, "libaccount_kdf.so"))
+        outputs.upToDateWhen { false }   // -Paccount.rustRefresh 时强制重跑
+        onlyIf { refresh || !File(hostLib, "libaccount_kdf.so").exists() }
         workingDir(workDir)
         commandLine(
             cargo, "build", "--release",

@@ -22,7 +22,7 @@ internal object SyncLog {
 
     private val localLock = Any()
 
-    private fun write(context: Context, type: String, summary: String, details: List<String> = emptyList()) {
+    private fun write(context: Context, type: String, summary: String, details: List<String> = emptyList(), bridge: Boolean = true) {
         synchronized(localLock) {
             log(context).append(
                 JSONObject()
@@ -33,11 +33,12 @@ internal object SyncLog {
                     .toString()
             )
         }
-        runCatching {
+        if (bridge) runCatching {
+            val pushed = details.filter { it.startsWith("↑") || it.startsWith("✕ 本地") }
             val b = android.os.Bundle().apply {
                 putString(BridgeContract.KEY_LOG_TYPE, type)
                 putString(BridgeContract.KEY_LOG_SUMMARY, summary)
-                if (details.isNotEmpty()) putStringArrayList(BridgeContract.KEY_LOG_DETAILS, ArrayList(details))
+                if (pushed.isNotEmpty()) putStringArrayList(BridgeContract.KEY_LOG_DETAILS, ArrayList(pushed))
             }
             android.net.Uri.parse("content://" + BridgeContract.AUTHORITY).let { authority ->
                 context.applicationContext.contentResolver.call(authority, BridgeContract.METHOD_APPEND_LOG, null, b)
@@ -46,7 +47,7 @@ internal object SyncLog {
     }
 
     fun sessionStart(context: Context, mode: String, range: String, remoteDir: String) {
-        write(context, "sync", "任务开始：$mode · ${rangeLabel(range)} · $remoteDir")
+        write(context, "sync", "任务开始：$mode · ${rangeLabel(range)} · $remoteDir", bridge = false)
     }
 
     fun sessionEnd(context: Context, summary: String, failed: Boolean? = null, details: List<String> = emptyList()) {

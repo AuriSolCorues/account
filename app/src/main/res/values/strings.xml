@@ -129,6 +129,8 @@
     <string name="backup_settings_section">备份设置</string>
     <string name="backup_location_row">备份位置</string>
     <string name="backup_name_tag_label">文件名标签（可选）</string>
+    <string name="backup_name_tag_row_fmt">文件名标签：%1$s</string>
+    <string name="backup_name_tag_empty">未设置</string>
     <string name="backup_name_tag_invalid">含无法用于文件名的字符，改一下再存</string>
     <string name="backup_name_tag_example">例：pixel8 → 20261022-101530-pixel8.acc；留空 = 20261022-101530.acc</string>
     <string name="backup_grant_access">授予权限</string>
@@ -262,7 +264,7 @@
     <string name="sync_label_keep_latest">保留份数</string>
     <string name="sync_hint_password_stored">••••••</string>
     <string name="sync_hint_unconfigured">未配置：先填写网盘连接</string>
-    <string name="sync_action_save">保存并推送</string>
+    <string name="sync_action_save">保存并测试</string>
     <string name="sync_action_sync">⇄ 双向</string>
     <string name="sync_action_mirror_nc">⇩ 云端覆盖本地</string>
     <string name="sync_action_upload">↑ 上传</string>
