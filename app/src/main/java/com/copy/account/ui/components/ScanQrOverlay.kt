@@ -3,8 +3,13 @@ package com.copy.account.ui.components
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.graphics.Matrix
+import android.graphics.RectF
+import android.graphics.SurfaceTexture
 import android.os.Handler
 import android.os.Looper
+import android.view.Surface
+import android.view.TextureView
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,8 +18,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.SurfaceRequest
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -63,13 +68,6 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
     var scanError by remember { mutableStateOf<String?>(null) }
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok }
     val owner = remember { context as? LifecycleOwner }
-    val previewView = remember {
-        PreviewView(context).apply {
-            implementationMode = PreviewView.ImplementationMode.PERFORMANCE
-            scaleType = PreviewView.ScaleType.FILL_CENTER
-        }
-    }
-    var provider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     val decodeExecutor = remember { Executors.newSingleThreadExecutor() }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val scanning = remember { AtomicBoolean(true) }
@@ -77,12 +75,30 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
     val cameraFailFmt = stringResource(R.string.scan_camera_start_failed)
     val unknownReasonMsg = stringResource(R.string.scan_unknown_reason)
 
+    val previewSurface = remember {
+        object {
+            var textureView: TextureView? = null
+            var pendingRequest: SurfaceRequest? = null
+            var texture: SurfaceTexture? = null
+            var surface: Surface? = null
+            val lock = Any()
+        }
+    }
+
     DisposableEffect(Unit) {
         val hadSecure = window?.attributes?.flags?.and(WindowManager.LayoutParams.FLAG_SECURE) != 0
         if (hadSecure) window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
             if (hadSecure) window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-            provider?.unbindAll()
+            scanError = null
+            synchronized(previewSurface.lock) {
+                previewSurface.pendingRequest?.willNotProvideSurface()
+                previewSurface.pendingRequest = null
+                previewSurface.surface?.release()
+                previewSurface.surface = null
+                previewSurface.texture?.release()
+                previewSurface.texture = null
+            }
             decodeExecutor.shutdownNow()
         }
     }
@@ -100,7 +116,73 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
             scanError = cameraUnavailableMsg
             return@LaunchedEffect
         }
-        val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+        val surfaceExecutor = Executors.newSingleThreadExecutor()
+        val preview = Preview.Builder().build().also { p ->
+            p.surfaceProvider = Preview.SurfaceProvider { request ->
+                val texture = SurfaceTexture(false).apply {
+                    setDefaultBufferSize(request.resolution.width, request.resolution.height)
+                }
+                val surface = Surface(texture)
+                val provided = synchronized(previewSurface.lock) {
+                    val old = previewSurface
+                    old.surface?.release()
+                    old.texture?.release()
+                    old.pendingRequest?.willNotProvideSurface()
+                    previewSurface.textureView?.let { tv ->
+                        previewSurface.texture = texture
+                        previewSurface.surface = surface
+                        previewSurface.pendingRequest = request
+                        true
+                    } ?: false
+                }
+                fun applyTransform(info: SurfaceRequest.TransformationInfo) {
+                    val tv = previewSurface.textureView ?: return
+                    val viewW = tv.width
+                    val viewH = tv.height
+                    if (viewW == 0 || viewH == 0) return
+                    val res = request.resolution
+                    val rotated = info.rotationDegrees % 180 != 0
+                    val srcW = if (rotated) res.height else res.width
+                    val srcH = if (rotated) res.width else res.height
+                    val crop = info.cropRect
+                    val matrix = Matrix()
+                    if (srcW > 0 && srcH > 0) {
+                        val scale = maxOf(viewW.toFloat() / srcW, viewH.toFloat() / srcH)
+                        matrix.setScale(scale, scale)
+                        matrix.postTranslate(
+                            (viewW - srcW * scale) / 2f,
+                            (viewH - srcH * scale) / 2f
+                        )
+                    }
+                    if (!crop.isEmpty && crop.width() > 0 && crop.height() > 0 &&
+                        (crop.left != 0 || crop.top != 0 || crop.right != srcW || crop.bottom != srcH)
+                    ) {
+                        val full = RectF(0f, 0f, srcW.toFloat(), srcH.toFloat())
+                        val cropF = RectF(crop)
+                        val cropMatrix = Matrix()
+                        cropMatrix.setRectToRect(full, cropF, Matrix.ScaleToFit.FILL)
+                        matrix.preConcat(cropMatrix)
+                    }
+                    tv.post {
+                        tv.setTransform(matrix)
+                    }
+                }
+                request.setTransformationInfoListener(surfaceExecutor) { info -> applyTransform(info) }
+                request.provideSurface(surface, surfaceExecutor) { result ->
+                    when (result.resultCode) {
+                        SurfaceRequest.Result.RESULT_SURFACE_USED_SUCCESSFULLY -> {}
+                        else -> {
+                            surface.release()
+                            texture.release()
+                        }
+                    }
+                }
+                request.addRequestCancellationListener(surfaceExecutor) {
+                    surface.release()
+                    texture.release()
+                }
+            }
+        }
         val analysis = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
@@ -123,8 +205,7 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
         runCatching {
             instance.unbindAll()
             instance.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-        }.onSuccess { provider = instance }
-            .onFailure { scanError = cameraFailFmt.format(it.message ?: unknownReasonMsg) }
+        }.onFailure { scanError = cameraFailFmt.format(it.message ?: unknownReasonMsg) }
     }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -156,7 +237,11 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
             }
             else -> {
                 AndroidView(
-                    factory = { previewView },
+                    factory = { ctx ->
+                        TextureView(ctx).apply {
+                            previewSurface.textureView = this
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
