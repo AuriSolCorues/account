@@ -155,10 +155,12 @@ class AutofillAuthActivity : ComponentActivity() {
         val crypto = cipher?.let { BiometricPrompt.CryptoObject(it) }
         val signal = CancellationSignal()
         try {
-            combined.authenticate(crypto!!, signal, executor, callback)
+            if (crypto != null) combined.authenticate(crypto, signal, executor, callback)
+            else combined.authenticate(signal, executor, callback)
         } catch (_: IllegalArgumentException) {
             try {
-                strongOnly.authenticate(crypto!!, signal, executor, callback)
+                if (crypto != null) strongOnly.authenticate(crypto, signal, executor, callback)
+                else strongOnly.authenticate(signal, executor, callback)
             } catch (_: Exception) {
                 authenticating = false
                 finishCancel()
