@@ -79,9 +79,69 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
         object {
             var textureView: TextureView? = null
             var pendingRequest: SurfaceRequest? = null
-            var texture: SurfaceTexture? = null
-            var surface: Surface? = null
+            var activeRequest: SurfaceRequest? = null
+            var lastInfo: SurfaceRequest.TransformationInfo? = null
+            var cameraProvider: ProcessCameraProvider? = null
             val lock = Any()
+        }
+    }
+    val surfaceExecutor = ContextCompat.getMainExecutor(context)
+
+    fun applyTransform(request: SurfaceRequest, info: SurfaceRequest.TransformationInfo) {
+        val tv = previewSurface.textureView ?: return
+        val viewW = tv.width
+        val viewH = tv.height
+        if (viewW == 0 || viewH == 0) return
+        val res = request.resolution
+        val rotated = info.rotationDegrees % 180 != 0
+        val srcW = if (rotated) res.height else res.width
+        val srcH = if (rotated) res.width else res.height
+        val crop = info.cropRect
+        val matrix = Matrix()
+        if (srcW > 0 && srcH > 0) {
+            val scale = maxOf(viewW.toFloat() / srcW, viewH.toFloat() / srcH)
+            matrix.setScale(scale, scale)
+            matrix.postTranslate(
+                (viewW - srcW * scale) / 2f,
+                (viewH - srcH * scale) / 2f
+            )
+        }
+        if (!crop.isEmpty && crop.width() > 0 && crop.height() > 0 &&
+            (crop.left != 0 || crop.top != 0 || crop.right != srcW || crop.bottom != srcH)
+        ) {
+            val full = RectF(0f, 0f, srcW.toFloat(), srcH.toFloat())
+            val cropF = RectF(crop)
+            val cropMatrix = Matrix()
+            cropMatrix.setRectToRect(full, cropF, Matrix.ScaleToFit.FILL)
+            matrix.preConcat(cropMatrix)
+        }
+        tv.post { tv.setTransform(matrix) }
+    }
+
+    fun serve(request: SurfaceRequest) {
+        val tv = previewSurface.textureView ?: run {
+            synchronized(previewSurface.lock) { previewSurface.pendingRequest = request }
+            return
+        }
+        val st = tv.surfaceTexture ?: run {
+            synchronized(previewSurface.lock) { previewSurface.pendingRequest = request }
+            return
+        }
+        st.setDefaultBufferSize(request.resolution.width, request.resolution.height)
+        val surface = Surface(st)
+        previewSurface.activeRequest = request
+        previewSurface.lastInfo = null
+        request.setTransformationInfoListener(surfaceExecutor) { info ->
+            previewSurface.lastInfo = info
+            applyTransform(request, info)
+        }
+        request.provideSurface(surface, surfaceExecutor) { result ->
+            if (result.resultCode != SurfaceRequest.Result.RESULT_SURFACE_USED_SUCCESSFULLY) {
+                surface.release()
+            }
+        }
+        request.addRequestCancellationListener(surfaceExecutor) {
+            surface.release()
         }
     }
 
@@ -91,14 +151,12 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
         onDispose {
             if (hadSecure) window?.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
             scanError = null
-            synchronized(previewSurface.lock) {
-                previewSurface.pendingRequest?.willNotProvideSurface()
-                previewSurface.pendingRequest = null
-                previewSurface.surface?.release()
-                previewSurface.surface = null
-                previewSurface.texture?.release()
-                previewSurface.texture = null
-            }
+            runCatching { previewSurface.cameraProvider?.unbindAll() }
+            previewSurface.cameraProvider = null
+            previewSurface.activeRequest = null
+            previewSurface.pendingRequest = null
+            previewSurface.lastInfo = null
+            synchronized(previewSurface.lock) { }
             decodeExecutor.shutdownNow()
         }
     }
@@ -116,72 +174,9 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
             scanError = cameraUnavailableMsg
             return@LaunchedEffect
         }
-        val surfaceExecutor = Executors.newSingleThreadExecutor()
+        previewSurface.cameraProvider = instance
         val preview = Preview.Builder().build().also { p ->
-            p.surfaceProvider = Preview.SurfaceProvider { request ->
-                val texture = SurfaceTexture(false).apply {
-                    setDefaultBufferSize(request.resolution.width, request.resolution.height)
-                }
-                val surface = Surface(texture)
-                val provided = synchronized(previewSurface.lock) {
-                    val old = previewSurface
-                    old.surface?.release()
-                    old.texture?.release()
-                    old.pendingRequest?.willNotProvideSurface()
-                    previewSurface.textureView?.let { tv ->
-                        previewSurface.texture = texture
-                        previewSurface.surface = surface
-                        previewSurface.pendingRequest = request
-                        true
-                    } ?: false
-                }
-                fun applyTransform(info: SurfaceRequest.TransformationInfo) {
-                    val tv = previewSurface.textureView ?: return
-                    val viewW = tv.width
-                    val viewH = tv.height
-                    if (viewW == 0 || viewH == 0) return
-                    val res = request.resolution
-                    val rotated = info.rotationDegrees % 180 != 0
-                    val srcW = if (rotated) res.height else res.width
-                    val srcH = if (rotated) res.width else res.height
-                    val crop = info.cropRect
-                    val matrix = Matrix()
-                    if (srcW > 0 && srcH > 0) {
-                        val scale = maxOf(viewW.toFloat() / srcW, viewH.toFloat() / srcH)
-                        matrix.setScale(scale, scale)
-                        matrix.postTranslate(
-                            (viewW - srcW * scale) / 2f,
-                            (viewH - srcH * scale) / 2f
-                        )
-                    }
-                    if (!crop.isEmpty && crop.width() > 0 && crop.height() > 0 &&
-                        (crop.left != 0 || crop.top != 0 || crop.right != srcW || crop.bottom != srcH)
-                    ) {
-                        val full = RectF(0f, 0f, srcW.toFloat(), srcH.toFloat())
-                        val cropF = RectF(crop)
-                        val cropMatrix = Matrix()
-                        cropMatrix.setRectToRect(full, cropF, Matrix.ScaleToFit.FILL)
-                        matrix.preConcat(cropMatrix)
-                    }
-                    tv.post {
-                        tv.setTransform(matrix)
-                    }
-                }
-                request.setTransformationInfoListener(surfaceExecutor) { info -> applyTransform(info) }
-                request.provideSurface(surface, surfaceExecutor) { result ->
-                    when (result.resultCode) {
-                        SurfaceRequest.Result.RESULT_SURFACE_USED_SUCCESSFULLY -> {}
-                        else -> {
-                            surface.release()
-                            texture.release()
-                        }
-                    }
-                }
-                request.addRequestCancellationListener(surfaceExecutor) {
-                    surface.release()
-                    texture.release()
-                }
-            }
+            p.surfaceProvider = Preview.SurfaceProvider { request -> serve(request) }
         }
         val analysis = ImageAnalysis.Builder()
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
@@ -240,6 +235,31 @@ internal fun ScanQrOverlay(onScanned: (String) -> Unit, onClose: () -> Unit) {
                     factory = { ctx ->
                         TextureView(ctx).apply {
                             previewSurface.textureView = this
+                            surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                                override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+                                    st.setDefaultBufferSize(width, height)
+                                    previewSurface.pendingRequest?.let { pending ->
+                                        previewSurface.pendingRequest = null
+                                        serve(pending)
+                                    }
+                                }
+
+                                override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
+                                    val req = previewSurface.activeRequest
+                                    val info = previewSurface.lastInfo
+                                    if (req != null && info != null) applyTransform(req, info)
+                                }
+
+                                override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                                    if (previewSurface.textureView?.surfaceTexture === st) {
+                                        previewSurface.activeRequest = null
+                                        previewSurface.lastInfo = null
+                                    }
+                                    return true
+                                }
+
+                                override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxSize()
