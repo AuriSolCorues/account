@@ -1,12 +1,11 @@
 package com.copy.account.security
 
 import android.content.Context
-import android.os.Build
+import android.hardware.biometrics.BiometricManager
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Base64
-import androidx.biometric.BiometricManager
 import com.copy.account.R
 import com.copy.account.data.model.Account
 import com.copy.account.data.model.Group
@@ -367,7 +366,9 @@ internal class SecureVaultStore(private val context: Context) {
         }
     }.getOrNull()
 
-    fun biometricAvailable(): Boolean = BiometricManager.from(context).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
+    fun biometricAvailable(): Boolean =
+        context.getSystemService(BiometricManager::class.java)
+            .canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS
 
     private fun biometricKey(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -377,12 +378,7 @@ internal class SecureVaultStore(private val context: Context) {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setUserAuthenticationRequired(true)
-        if (Build.VERSION.SDK_INT >= 30) {
-            builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
-        } else {
-            @Suppress("DEPRECATION")
-            builder.setUserAuthenticationValidityDurationSeconds(-1)
-        }
+        builder.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
         generator.init(builder.build())
         return generator.generateKey()
     }

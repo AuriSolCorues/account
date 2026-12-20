@@ -83,12 +83,13 @@ import com.copy.account.ui.components.DangerButton
 import com.copy.account.ui.components.DeleteConfirmDialog
 import com.copy.account.ui.components.DragHandleGlyph
 import com.copy.account.ui.components.FieldTextBox
+import com.copy.account.ui.components.LabeledField
 import com.copy.account.ui.components.PasswordField
 import com.copy.account.ui.components.RandomPasswordGeneratorSheet
 import com.copy.account.ui.components.SheetTitleRow
 import com.copy.account.ui.components.ScanQrOverlay
 import com.copy.account.ui.components.SurfaceCard
-import com.copy.account.ui.components.SwitchRow
+import com.copy.account.ui.components.SettingsSwitchRow
 import com.copy.account.ui.components.TextActionButton
 import com.copy.account.ui.components.TopBarTextButton
 import com.copy.account.ui.components.TextInputDialog
@@ -287,11 +288,10 @@ internal fun AccountEditScreen(
         spacing = 12.dp
     ) {
         item {
-            OutlinedTextField(
+            LabeledField(
                 value = name,
                 onValueChange = { name = it },
                 label = { Text(stringResource(R.string.edit_name_label)) },
-                singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -428,12 +428,11 @@ internal fun AccountEditScreen(
                 expanded = associationExpanded,
                 onToggle = { associationExpanded = !associationExpanded }
             ) {
-                OutlinedTextField(
+                LabeledField(
                     value = url,
                     onValueChange = { url = it },
                     label = { Text(stringResource(R.string.edit_url_label)) },
                     placeholder = { Text("https://example.com") },
-                    singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -446,7 +445,7 @@ internal fun AccountEditScreen(
             }
         }
         item {
-            SwitchRow(
+            SettingsSwitchRow(
                 stringResource(R.string.edit_totp_section),
                 hasTotp,
                 { hasTotp = it },
@@ -505,35 +504,41 @@ internal fun AccountEditScreen(
                                 }
                             )
                             if (totpType == "HOTP") {
-                                OutlinedTextField(
+                                LabeledField(
                                     value = totpCounterText,
-                                    onValueChange = { totpCounterText = it.filter(Char::isDigit); totpError = "" },
+                                    onValueChange = {
+                                        totpCounterText = it
+                                        totpError = ""
+                                    },
                                     label = { Text(stringResource(R.string.edit_totp_counter_row)) },
-                                    singleLine = true,
+                                    numberOnly = true,
                                     modifier = Modifier.weight(1f)
                                 )
                             } else {
-                                OutlinedTextField(
+                                LabeledField(
                                     value = totpPeriodText,
-                                    onValueChange = { totpPeriodText = it.filter(Char::isDigit); totpError = "" },
+                                    onValueChange = {
+                                        totpPeriodText = it
+                                        totpError = ""
+                                    },
                                     label = { Text(stringResource(R.string.edit_totp_period_row)) },
                                     enabled = totpType != "STEAM",
-                                    singleLine = true,
+                                    numberOnly = true,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                         }
                         if (totpCustomMode && totpType != "STEAM") {
-                            OutlinedTextField(
+                            LabeledField(
                                 value = totpCustomDigits,
-                                onValueChange = { input ->
-                                    val clean = input.filter(Char::isDigit).take(2)
+                                onValueChange = { clean ->
                                     totpCustomDigits = clean
                                     totpDigits = clean.toIntOrNull() ?: 0
                                     totpError = ""
                                 },
                                 label = { Text(stringResource(R.string.edit_totp_custom_digits_label)) },
-                                singleLine = true,
+                                numberOnly = true,
+                                maxLength = 2,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }

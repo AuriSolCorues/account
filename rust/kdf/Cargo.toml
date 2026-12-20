@@ -7,6 +7,14 @@ edition = "2021"
 name = "account_kdf"
 crate-type = ["cdylib", "rlib"]
 
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
+
+
 [dependencies]
 pbkdf2 = { version = "0.12", default-features = false }
 hmac = "0.12"

@@ -120,21 +120,18 @@ internal fun SecuritySettingsScreen(
         item { SettingsRow(stringResource(R.string.security_kdf_row), "%,d".format(kdfIterations)) { showKdfDialog = true } }
         item { SettingsHeader(stringResource(R.string.security_autofill_section)) }
         item {
-            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.security_autofill_row))
+            SettingsSwitchRow(
+                stringResource(R.string.security_autofill_row),
+                autofillEnabled,
+                onAutofillEnabledChange,
+                extras = {
                     TextActionButton(
                         if (autofillHelpExpanded) "−" else "?",
                         onClick = { autofillHelpExpanded = !autofillHelpExpanded },
                         modifier = Modifier.padding(start = 6.dp)
                     )
-                    Spacer(Modifier.weight(1f))
-                    Switch(
-                        checked = autofillEnabled,
-                        onCheckedChange = onAutofillEnabledChange
-                    )
                 }
-            }
+            )
         }
         if (autofillHelpExpanded) {
             item {
@@ -146,22 +143,19 @@ internal fun SecuritySettingsScreen(
             }
         }
         item {
-            SurfaceCard(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.security_autofill_window_row))
+            SettingsSwitchRow(
+                stringResource(R.string.security_autofill_window_row),
+                autofillWindowOpen,
+                { open -> if (open) onOpenAutofillWindow() else onCloseAutofillWindow() },
+                enabled = autofillEnabled,
+                extras = {
                     TextActionButton(
                         if (windowHelpExpanded) "−" else "?",
                         onClick = { windowHelpExpanded = !windowHelpExpanded },
                         modifier = Modifier.padding(start = 6.dp)
                     )
-                    Spacer(Modifier.weight(1f))
-                    Switch(
-                        checked = autofillWindowOpen,
-                        onCheckedChange = { open -> if (open) onOpenAutofillWindow() else onCloseAutofillWindow() },
-                        enabled = autofillEnabled
-                    )
                 }
-            }
+            )
         }
         if (windowHelpExpanded) {
             item {

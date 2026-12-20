@@ -2,18 +2,18 @@ package com.copy.account.service
 
 import android.app.Activity
 import android.content.Intent
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.os.Bundle
+import android.os.CancellationSignal
 import android.service.autofill.Dataset
 import android.service.autofill.FillResponse
 import android.view.autofill.AutofillId
 import android.view.autofill.AutofillManager
 import android.widget.Toast
 import androidx.activity.compose.setContent
-import androidx.biometric.BiometricManager
-import androidx.biometric.BiometricPrompt
-import androidx.core.content.ContextCompat
+import androidx.activity.ComponentActivity
 import androidx.core.content.IntentCompat
-import androidx.fragment.app.FragmentActivity
 import com.copy.account.runtime.AutofillAccount
 import com.copy.account.runtime.AutofillBridge
 import com.copy.account.R
@@ -24,7 +24,7 @@ import com.copy.account.ui.components.AutofillPasswordSheetItems
 import com.copy.account.ui.components.OverlayThemeHost
 import javax.crypto.Cipher
 
-class AutofillAuthActivity : FragmentActivity() {
+class AutofillAuthActivity : ComponentActivity() {
 
     private val vaultStore by lazy { SecureVaultStore(this) }
 
@@ -116,55 +116,51 @@ class AutofillAuthActivity : FragmentActivity() {
     }
 
     private fun promptBiometric(selfHeal: Boolean, cipher: Cipher?) {
-        val prompt = BiometricPrompt(
-            this,
-            ContextCompat.getMainExecutor(this),
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    authenticating = false
-                    when {
-                        this@AutofillAuthActivity.selfHeal && result.cryptoObject != null ->
-                            selfHealAndReply(result.cryptoObject?.cipher)
-                        this@AutofillAuthActivity.selfHeal -> {
-                            Toast.makeText(this@AutofillAuthActivity, getString(R.string.autofill_selfheal_retry), Toast.LENGTH_SHORT).show()
-                            finishCancel()
-                        }
-                        else -> loadAccountAndReply()
-                    }
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    authenticating = false
-                    finishCancel()
-                }
-            }
-        )
-        val combined = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(if (selfHeal) getString(R.string.autofill_prompt_title_app) else getString(R.string.autofill_prompt_title_fill))
-            .setSubtitle(if (selfHeal) getString(R.string.autofill_prompt_subtitle_app) else getString(R.string.autofill_prompt_subtitle_credential))
+        val executor = mainExecutor
+        val title = if (selfHeal) getString(R.string.autofill_prompt_title_app) else getString(R.string.autofill_prompt_title_fill)
+        val subtitle = if (selfHeal) getString(R.string.autofill_prompt_subtitle_app) else getString(R.string.autofill_prompt_subtitle_credential)
+        val combined = BiometricPrompt.Builder(this)
+            .setTitle(title)
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(
                 BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
             )
             .build()
-        val strongOnly = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(if (selfHeal) getString(R.string.autofill_prompt_title_app) else getString(R.string.autofill_prompt_title_fill))
-            .setSubtitle(if (selfHeal) getString(R.string.autofill_prompt_subtitle_app) else getString(R.string.autofill_prompt_subtitle_biometric))
+        val strongOnly = BiometricPrompt.Builder(this)
+            .setTitle(title)
+            .setSubtitle(if (selfHeal) subtitle else getString(R.string.autofill_prompt_subtitle_biometric))
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButtonText(getString(R.string.action_cancel))
+            .setNegativeButton(getString(R.string.action_cancel), executor) { _, _ -> finishCancel() }
             .build()
-        try {
-            if (selfHeal) {
-                prompt.authenticate(combined, BiometricPrompt.CryptoObject(cipher!!))
-            } else {
-                prompt.authenticate(combined)
+        val callback = object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                authenticating = false
+                val resultCipher = result.cryptoObject?.cipher
+                when {
+                    this@AutofillAuthActivity.selfHeal && resultCipher != null ->
+                        selfHealAndReply(resultCipher)
+                    this@AutofillAuthActivity.selfHeal -> {
+                        Toast.makeText(this@AutofillAuthActivity, getString(R.string.autofill_selfheal_retry), Toast.LENGTH_SHORT).show()
+                        finishCancel()
+                    }
+                    else -> loadAccountAndReply()
+                }
             }
+
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                authenticating = false
+                finishCancel()
+            }
+        }
+        val crypto = cipher?.let { BiometricPrompt.CryptoObject(it) }
+        val signal = CancellationSignal()
+        try {
+            if (crypto != null) combined.authenticate(crypto, signal, executor, callback)
+            else combined.authenticate(signal, executor, callback)
         } catch (_: IllegalArgumentException) {
             try {
-                if (selfHeal) {
-                    prompt.authenticate(strongOnly, BiometricPrompt.CryptoObject(cipher!!))
-                } else {
-                    prompt.authenticate(strongOnly)
-                }
+                if (crypto != null) strongOnly.authenticate(crypto, signal, executor, callback)
+                else strongOnly.authenticate(signal, executor, callback)
             } catch (_: Exception) {
                 authenticating = false
                 finishCancel()

@@ -3,18 +3,17 @@ package com.copy.account.ui.components
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -23,19 +22,6 @@ import com.copy.account.ui.theme.AccountTheme
 @Composable
 internal fun SettingsHeader(text: String) {
     Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
-}
-
-@Composable
-internal fun IconSlot(
-    icon: ImageVector? = null,
-    fallback: String,
-    modifier: Modifier = Modifier
-) {
-    if (icon != null) {
-        Icon(icon, contentDescription = fallback, modifier = modifier)
-    } else {
-        Text(fallback, style = MaterialTheme.typography.titleMedium, modifier = modifier)
-    }
 }
 
 @Composable
@@ -63,24 +49,25 @@ internal fun SettingsSwitchRow(
     title: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
-    enabled: Boolean = true
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    subtitle: String? = null,
+    extras: (@Composable RowScope.() -> Unit)? = null
 ) {
-    SurfaceCard(modifier = Modifier.fillMaxWidth()) {
+    SurfaceCard(modifier = modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, modifier = Modifier.weight(1f))
+            if (extras != null) extras()
             Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
         }
-    }
-}
-
-@Composable
-internal fun SwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, subtitle: String? = null) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (subtitle != null) {
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
+            )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -132,7 +119,7 @@ private fun SettingsSwitchRowPreview() {
 @Composable
 private fun SwitchRowPreview() {
     AccountTheme(darkTheme = false) {
-        SwitchRow("两步验证", false, {}, subtitle = "已配置 · 自动显示在动态密码分组")
+        SettingsSwitchRow("Two-step verification", false, {}, subtitle = "Configured · shown in OTP group")
     }
 }
 

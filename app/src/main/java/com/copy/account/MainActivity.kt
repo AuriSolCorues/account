@@ -1,10 +1,9 @@
 package com.copy.account
 
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.fragment.app.FragmentActivity
+import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +19,7 @@ import com.copy.account.ui.theme.AccountTheme
 import com.copy.account.ui.theme.themePaletteFromJson
 import androidx.compose.ui.graphics.luminance
 
-class MainActivity : FragmentActivity() {
+class MainActivity : ComponentActivity() {
     internal var userInteractionSink: (() -> Unit)? = null
 
     override fun onUserInteraction() {
@@ -32,12 +31,10 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         com.copy.account.runtime.installCrashLogger(this)
         enableEdgeToEdge()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val mode = display?.supportedModes
-                ?.filter { it.physicalWidth == display.mode.physicalWidth && it.physicalHeight == display.mode.physicalHeight }
-                ?.maxByOrNull { it.refreshRate }
-            mode?.let { window.attributes.preferredDisplayModeId = it.modeId }
-        }
+        val mode = display?.supportedModes
+            ?.filter { it.physicalWidth == display.mode.physicalWidth && it.physicalHeight == display.mode.physicalHeight }
+            ?.maxByOrNull { it.refreshRate }
+        mode?.let { window.attributes.preferredDisplayModeId = it.modeId }
         setContent {
             var themeMode by remember {
                 mutableStateOf(BuildConfig.DEFAULT_THEME_MODE)

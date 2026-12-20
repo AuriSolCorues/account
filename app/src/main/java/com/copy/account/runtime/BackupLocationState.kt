@@ -3,7 +3,6 @@ package com.copy.account.runtime
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -160,7 +159,7 @@ internal class BackupLocationState(
 internal fun rememberBackupLocationState(): BackupLocationState {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state = remember { BackupLocationState(context, scope, Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) }
+    val state = remember { BackupLocationState(context, scope, true) }
     LaunchedEffect(Unit) { state.loadInitial() }
     return state
 }
