@@ -34,6 +34,7 @@ import com.copy.account.ui.components.AnimatedReorderCard
 import com.copy.account.ui.components.DangerButton
 import com.copy.account.ui.components.DeleteConfirmDialog
 import com.copy.account.ui.components.DragHandleGlyph
+import com.copy.account.ui.components.LabeledField
 import com.copy.account.ui.components.TextInputDialog
 import com.copy.account.ui.components.SheetTitleRow
 import com.copy.account.ui.components.TextActionButton
@@ -153,11 +154,10 @@ private fun RenameGroupSheetContent(
             onClick = onSave
         )
     }
-    OutlinedTextField(
+    LabeledField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(stringResource(R.string.group_name_label)) },
-        singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
     if (group.kind == GroupKind.CUSTOM) {

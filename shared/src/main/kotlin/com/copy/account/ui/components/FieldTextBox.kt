@@ -3,6 +3,7 @@ package com.copy.account.ui.components
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -20,11 +21,51 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.copy.account.ui.theme.AccountTheme
 import androidx.compose.ui.res.stringResource
 import com.copy.account.R
+
+@Composable
+internal fun LabeledField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    singleLine: Boolean = true,
+    numberOnly: Boolean = false,
+    maxLength: Int? = null,
+    keyboardOptions: KeyboardOptions? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    supportingText: (@Composable () -> Unit)? = null
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { input ->
+            var next = if (numberOnly) input.filter(Char::isDigit) else input
+            if (maxLength != null) next = next.take(maxLength)
+            onValueChange(next)
+        },
+        label = label,
+        placeholder = placeholder,
+        enabled = enabled,
+        readOnly = readOnly,
+        singleLine = singleLine,
+        keyboardOptions = keyboardOptions ?: if (numberOnly) {
+            KeyboardOptions(keyboardType = KeyboardType.Number)
+        } else KeyboardOptions.Default,
+        trailingIcon = trailingIcon,
+        isError = isError,
+        supportingText = supportingText,
+        modifier = modifier
+    )
+}
 
 @Composable
 internal fun TextActionButton(
