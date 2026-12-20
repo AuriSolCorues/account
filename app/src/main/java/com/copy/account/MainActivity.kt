@@ -4,7 +4,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.fragment.app.FragmentActivity
+import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +20,7 @@ import com.copy.account.ui.theme.AccountTheme
 import com.copy.account.ui.theme.themePaletteFromJson
 import androidx.compose.ui.graphics.luminance
 
-class MainActivity : FragmentActivity() {
+class MainActivity : ComponentActivity() {
     internal var userInteractionSink: (() -> Unit)? = null
 
     override fun onUserInteraction() {

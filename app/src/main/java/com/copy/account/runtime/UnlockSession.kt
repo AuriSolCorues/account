@@ -1,10 +1,11 @@
 package com.copy.account.runtime
 
 import android.content.Context
+import android.hardware.biometrics.BiometricPrompt
+import android.os.CancellationSignal
 import android.os.SystemClock
 import android.util.Log
 import androidx.activity.ComponentActivity
-import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -14,8 +15,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.core.content.ContextCompat
-import androidx.fragment.app.FragmentActivity
 import com.copy.account.R
 import com.copy.account.data.model.Account
 import com.copy.account.data.model.withUidFilled
@@ -150,7 +149,7 @@ internal class UnlockSession(
     fun authenticateBiometric(onError: () -> Unit = {}) {
         Log.d("UnlockSession", "authenticateBiometric: active=$biometricPromptActive enabled=${biometricEnabled()} avail=${store.biometricAvailable()}")
         if (biometricPromptActive) return
-        val host = hostActivity() as? FragmentActivity ?: return onError()
+        val host = hostActivity() ?: return onError()
         if (!biometricEnabled() || !store.biometricAvailable()) return onError()
         val cipher = runCatching { store.beginBiometricDecrypt() }.getOrNull() ?: return onError()
         val encryptedDek = store.biometricCiphertext() ?: return onError()
@@ -159,32 +158,39 @@ internal class UnlockSession(
             biometricPromptActive = false
             onError()
         }
-        val prompt = BiometricPrompt(host, ContextCompat.getMainExecutor(context), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                val key = runCatching { result.cryptoObject?.cipher?.doFinal(encryptedDek) }.getOrNull()
-                if (key != null) {
-                    val state = store.load(key)
-                    biometricPromptActive = false
-                    if (state != null) finishBiometricUnlock(key, state)
-                    else {
-                        key.fill(0)
+        val executor = context.mainExecutor
+        val signal = CancellationSignal()
+        val prompt = BiometricPrompt.Builder(context)
+            .setTitle(context.getString(R.string.autofill_prompt_title_app))
+            .setSubtitle(context.getString(R.string.unlock_biometric_subtitle))
+            .setNegativeButton(context.getString(R.string.unlock_use_password_action), executor) { _, _ ->
+                biometricPromptActive = false
+                onError()
+            }
+            .build()
+        prompt.authenticate(
+            BiometricPrompt.CryptoObject(cipher),
+            signal,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    val key = runCatching { result.cryptoObject?.cipher?.doFinal(encryptedDek) }.getOrNull()
+                    if (key != null) {
+                        val state = store.load(key)
+                        biometricPromptActive = false
+                        if (state != null) finishBiometricUnlock(key, state)
+                        else {
+                            key.fill(0)
+                            onError()
+                        }
+                    } else {
+                        biometricPromptActive = false
                         onError()
                     }
-                } else {
-                    biometricPromptActive = false
-                    onError()
                 }
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { failBiometric() }
+                override fun onAuthenticationFailed() { }
             }
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { failBiometric() }
-            override fun onAuthenticationFailed() { }
-        })
-        prompt.authenticate(
-            BiometricPrompt.PromptInfo.Builder()
-                .setTitle(context.getString(R.string.autofill_prompt_title_app))
-                .setSubtitle(context.getString(R.string.unlock_biometric_subtitle))
-                .setNegativeButtonText(context.getString(R.string.unlock_use_password_action))
-                .build(),
-            BiometricPrompt.CryptoObject(cipher)
         )
     }
 
@@ -194,7 +200,6 @@ internal class UnlockSession(
             onBiometricEnabledChange(false)
             return
         }
-        val host = hostActivity() as? FragmentActivity ?: return
         val key = dataKey?.copyOf() ?: return
         if (!store.biometricAvailable()) {
             key.fill(0)
@@ -204,26 +209,28 @@ internal class UnlockSession(
             key.fill(0)
             return
         }
-        val prompt = BiometricPrompt(host, ContextCompat.getMainExecutor(context), object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                try {
-                    if (!isUnlocked) return
-                    runCatching { store.saveBiometricWrapped(result.cryptoObject?.cipher ?: cipher, key) }
-                        .onSuccess {
-                            onBiometricEnabledChange(true)
-                        }
-                } finally {
-                    key.fill(0)
+        val prompt = BiometricPrompt.Builder(context)
+            .setTitle(context.getString(R.string.unlock_enroll_title))
+            .setSubtitle(context.getString(R.string.unlock_enroll_subtitle))
+            .setNegativeButton(context.getString(R.string.action_cancel), context.mainExecutor) { _, _ -> }
+            .build()
+        prompt.authenticate(
+            BiometricPrompt.CryptoObject(cipher),
+            CancellationSignal(),
+            context.mainExecutor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    try {
+                        if (!isUnlocked) return
+                        runCatching { store.saveBiometricWrapped(result.cryptoObject?.cipher ?: cipher, key) }
+                            .onSuccess {
+                                onBiometricEnabledChange(true)
+                            }
+                    } finally {
+                        key.fill(0)
+                    }
                 }
             }
-        })
-        prompt.authenticate(
-            BiometricPrompt.PromptInfo.Builder()
-                .setTitle(context.getString(R.string.unlock_enroll_title))
-                .setSubtitle(context.getString(R.string.unlock_enroll_subtitle))
-                .setNegativeButtonText(context.getString(R.string.action_cancel))
-                .build(),
-            BiometricPrompt.CryptoObject(cipher)
         )
     }
 
