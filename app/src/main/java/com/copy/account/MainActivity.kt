@@ -1,6 +1,5 @@
 package com.copy.account
 
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.core.view.WindowInsetsControllerCompat
@@ -32,12 +31,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         com.copy.account.runtime.installCrashLogger(this)
         enableEdgeToEdge()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val mode = display?.supportedModes
-                ?.filter { it.physicalWidth == display.mode.physicalWidth && it.physicalHeight == display.mode.physicalHeight }
-                ?.maxByOrNull { it.refreshRate }
-            mode?.let { window.attributes.preferredDisplayModeId = it.modeId }
-        }
+        val mode = display?.supportedModes
+            ?.filter { it.physicalWidth == display.mode.physicalWidth && it.physicalHeight == display.mode.physicalHeight }
+            ?.maxByOrNull { it.refreshRate }
+        mode?.let { window.attributes.preferredDisplayModeId = it.modeId }
         setContent {
             var themeMode by remember {
                 mutableStateOf(BuildConfig.DEFAULT_THEME_MODE)

@@ -129,7 +129,7 @@ android {
 
     defaultConfig {
         applicationId = "com.copy.account"
-        minSdk = 28
+        minSdk = 30
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
