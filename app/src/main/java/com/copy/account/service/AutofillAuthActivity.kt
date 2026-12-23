@@ -15,7 +15,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.ComponentActivity
 import androidx.core.content.IntentCompat
 import com.copy.account.runtime.AutofillAccount
-import com.copy.account.runtime.AutofillBridge
 import com.copy.account.R
 import com.copy.account.runtime.LogEvents
 import com.copy.account.runtime.appendLog
@@ -30,7 +29,6 @@ class AutofillAuthActivity : ComponentActivity() {
 
     private val vaultStore by lazy { SecureVaultStore(this) }
 
-    private var selfHeal = false
     private var accountId: String = ""
     private var usernameIds: List<AutofillId> = emptyList()
     private var phoneIds: List<AutofillId> = emptyList()
@@ -40,7 +38,6 @@ class AutofillAuthActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        selfHeal = intent.getBooleanExtra(AutofillSelfHeal.EXTRA_SELF_HEAL, false)
         accountId = intent.getStringExtra(AutofillMatcher.EXTRA_ACCOUNT_ID).orEmpty()
         usernameIds = readIds(AutofillMatcher.EXTRA_USERNAME_IDS)
         phoneIds = readIds(AutofillMatcher.EXTRA_PHONE_IDS)
@@ -59,15 +56,9 @@ class AutofillAuthActivity : ComponentActivity() {
             finishCancel()
             return
         }
-        AutofillBridge.holdBackgroundLock()
         window.decorView.post {
             if (!authenticating && !isFinishing) startAuthentication()
         }
-    }
-
-    override fun onDestroy() {
-        AutofillBridge.releaseBackgroundLock()
-        super.onDestroy()
     }
 
     private fun readIds(key: String): List<AutofillId> =
@@ -89,20 +80,22 @@ class AutofillAuthActivity : ComponentActivity() {
     private fun lockedModeUsesBiometric(): Boolean =
         runCatching { vaultStore.biometricCiphertext() }.getOrNull() != null
 
+    // 统一策略：验证即解锁——呼起指纹（CryptoObject）→ 成功当场解 wrapped DEK → 解密单账号 →
+    // 构建数据集 → 回复 → DEK/明文即刻销毁。全程不读内存会话密钥，后台锁定竞态不再影响填充。
+    // 无生物识别备份（未开启/未录入/指纹变更致 KEK 失效）→ 主密码验证，同样一次性解密。
     private fun startAuthentication() {
         authenticating = true
-        when {
-            !selfHeal -> promptBiometric(selfHeal = false, cipher = null)
-            lockedModeUsesBiometric() -> {
-                val cipher = beginSelfHealCipher()
-                if (cipher == null) {
-                    Toast.makeText(this, getString(R.string.autofill_selfheal_need_unlock), Toast.LENGTH_SHORT).show()
-                    finishCancel()
-                    return
-                }
-                promptBiometric(selfHeal = true, cipher = cipher)
+        when (AutofillSelfHeal.decideAuthRoute(
+            cipherAvailable = beginSelfHealCipher() != null,
+            biometricWrappedExists = lockedModeUsesBiometric()
+        )) {
+            AutofillSelfHeal.AuthRoute.BIOMETRIC_CRYPTO -> promptBiometric(beginSelfHealCipher()!!)
+            AutofillSelfHeal.AuthRoute.PASSWORD_KEK_INVALID -> {
+                diag("指纹密钥初始化失败（指纹可能已变更），降级主密码验证")
+                Toast.makeText(this, getString(R.string.autofill_selfheal_need_unlock), Toast.LENGTH_SHORT).show()
+                showPasswordEntry()
             }
-            else -> showPasswordEntry()
+            AutofillSelfHeal.AuthRoute.PASSWORD_NO_BACKUP -> showPasswordEntry()
         }
     }
 
@@ -131,20 +124,33 @@ class AutofillAuthActivity : ComponentActivity() {
         }
     }
 
-    private fun promptBiometric(selfHeal: Boolean, cipher: Cipher?) {
+    // 统一出口：验证成功 → 解密账号 → 构建数据集 → 回复系统。
+    // AutofillSelfHeal.unlockAccount 内部 finally 已将 DEK 清零；明文仅存活到 Dataset 构建完成。
+    private fun replyWithUnlockedAccount(load: () -> AutofillAccount?) {
+        val acc = try {
+            load()
+        } catch (e: Exception) {
+            diag("解密账号异常：${e.javaClass.simpleName}")
+            null
+        }
+        if (acc == null) {
+            diag("验证成功但解密账号失败（wrapped DEK 解开失败或账号缺失）")
+            Toast.makeText(this, getString(R.string.autofill_account_missing), Toast.LENGTH_SHORT).show()
+            finishCancel()
+            return
+        }
+        replyFilled(listOf(acc))
+    }
+
+    private fun promptBiometric(cipher: Cipher) {
         val executor = mainExecutor
-        val title = if (selfHeal) getString(R.string.autofill_prompt_title_app) else getString(R.string.autofill_prompt_title_fill)
-        val subtitle = if (selfHeal) getString(R.string.autofill_prompt_subtitle_app) else getString(R.string.autofill_prompt_subtitle_credential)
-        val combined = BiometricPrompt.Builder(this)
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setAllowedAuthenticators(
-                BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL
-            )
-            .build()
+        val title = getString(R.string.autofill_prompt_title_fill)
+        val subtitle = getString(R.string.autofill_prompt_subtitle_credential)
+        // crypto 密钥仅认 BIOMETRIC_STRONG：若组合 DEVICE_CREDENTIAL，锁屏密码能通过提示
+        // 但密钥 doFinal 必失败。锁屏密码场景归入主密码兜底路径。
         val strongOnly = BiometricPrompt.Builder(this)
             .setTitle(title)
-            .setSubtitle(if (selfHeal) subtitle else getString(R.string.autofill_prompt_subtitle_biometric))
+            .setSubtitle(subtitle)
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
             .setNegativeButton(getString(R.string.action_cancel), executor) { _, _ -> finishCancel() }
             .build()
@@ -152,80 +158,30 @@ class AutofillAuthActivity : ComponentActivity() {
             override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                 authenticating = false
                 val resultCipher = result.cryptoObject?.cipher
-                when {
-                    this@AutofillAuthActivity.selfHeal && resultCipher != null ->
-                        selfHealAndReply(resultCipher)
-                    this@AutofillAuthActivity.selfHeal -> {
-                        Toast.makeText(this@AutofillAuthActivity, getString(R.string.autofill_selfheal_retry), Toast.LENGTH_SHORT).show()
-                        finishCancel()
-                    }
-                    else -> loadAccountAndReply()
+                if (resultCipher != null) {
+                    replyWithUnlockedAccount { AutofillSelfHeal.unlockAccount(resultCipher, vaultStore, accountId) }
+                } else {
+                    diag("认证成功但 CryptoObject 缺失")
+                    Toast.makeText(this@AutofillAuthActivity, getString(R.string.autofill_selfheal_retry), Toast.LENGTH_SHORT).show()
+                    finishCancel()
                 }
             }
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 authenticating = false
-                diag("认证失败：code=$errorCode msg=$errString selfHeal=$selfHeal")
+                diag("认证失败：code=$errorCode msg=$errString")
                 finishCancel()
             }
         }
-        val crypto = cipher?.let { BiometricPrompt.CryptoObject(it) }
+        val crypto = BiometricPrompt.CryptoObject(cipher)
         val signal = CancellationSignal()
         try {
-            if (crypto != null) combined.authenticate(crypto, signal, executor, callback)
-            else combined.authenticate(signal, executor, callback)
-        } catch (_: IllegalArgumentException) {
-            try {
-                if (crypto != null) strongOnly.authenticate(crypto, signal, executor, callback)
-                else strongOnly.authenticate(signal, executor, callback)
-            } catch (_: Exception) {
-                authenticating = false
-                finishCancel()
-            }
-        } catch (_: Exception) {
+            strongOnly.authenticate(crypto, signal, executor, callback)
+        } catch (e: Exception) {
             authenticating = false
+            diag("authenticate 发起失败：${e.javaClass.simpleName}")
             finishCancel()
         }
-    }
-
-    private fun loadAccountAndReply() {
-        val acc = loadFreshAccount(accountId)
-        if (acc == null) {
-            diag("解锁态填充降级：会话失效（dek 已被后台锁定清除），尝试自愈")
-            selfHeal = true
-            val cipher = beginSelfHealCipher()
-            if (cipher != null) {
-                promptBiometric(selfHeal = true, cipher = cipher)
-            } else if (vaultStore.biometricCiphertext() != null) {
-                diag("自愈失败：biometric cipher 初始化异常（指纹变更后 KEK 失效）")
-                Toast.makeText(this, getString(R.string.autofill_selfheal_need_unlock), Toast.LENGTH_SHORT).show()
-                finishCancel()
-            } else {
-                showPasswordEntry()
-            }
-            return
-        }
-        replyFilled(listOf(acc))
-    }
-
-    private fun loadFreshAccount(accountId: String): AutofillAccount? {
-        val dek = AutofillBridge.dek ?: return null
-        return runCatching { vaultStore.loadAccount(dek, accountId)?.toAutofillAccount() }.getOrNull()
-    }
-
-    private fun selfHealAndReply(cipher: Cipher?) {
-        if (cipher == null) {
-            Toast.makeText(this, getString(R.string.autofill_selfheal_retry), Toast.LENGTH_SHORT).show()
-            finishCancel()
-            return
-        }
-        val acc = AutofillSelfHeal.unlockAccount(cipher, vaultStore, accountId)
-        if (acc == null) {
-            Toast.makeText(this, getString(R.string.autofill_account_missing), Toast.LENGTH_SHORT).show()
-            finishCancel()
-            return
-        }
-        replyFilled(listOf(acc))
     }
 
     private fun replyFilled(accounts: List<AutofillAccount>) {

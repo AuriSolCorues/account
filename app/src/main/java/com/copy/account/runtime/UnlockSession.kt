@@ -263,9 +263,7 @@ internal class UnlockSession(
     private val backgroundLockHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     private val backgroundLockRunnable = Runnable {
-        if (isUnlocked && !AutofillBridge.isBackgroundLockHeld() &&
-            backgroundLockDue(SystemClock.uptimeMillis() - backgroundedAtMs, backgroundDelaySec)
-        ) lockApp()
+        if (isUnlocked && backgroundLockDue(SystemClock.uptimeMillis() - backgroundedAtMs, backgroundDelaySec)) lockApp()
     }
 }
 
