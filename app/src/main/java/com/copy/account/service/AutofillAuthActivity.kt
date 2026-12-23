@@ -17,6 +17,8 @@ import androidx.core.content.IntentCompat
 import com.copy.account.runtime.AutofillAccount
 import com.copy.account.runtime.AutofillBridge
 import com.copy.account.R
+import com.copy.account.runtime.LogEvents
+import com.copy.account.runtime.appendLog
 import com.copy.account.security.SecureVaultStore
 import com.copy.account.runtime.toAutofillAccount
 import com.copy.account.ui.components.AppBottomSheet
@@ -49,6 +51,7 @@ class AutofillAuthActivity : ComponentActivity() {
         val hasAccountRef = accountId.isNotBlank()
         val valid = hasAccountRef && hasTargets
         if (!valid) {
+            diag("认证呼起参数缺失：accountRef=$hasAccountRef targets=$hasTargets")
             finishCancel()
             return
         }
@@ -56,13 +59,26 @@ class AutofillAuthActivity : ComponentActivity() {
             finishCancel()
             return
         }
+        AutofillBridge.holdBackgroundLock()
         window.decorView.post {
             if (!authenticating && !isFinishing) startAuthentication()
         }
     }
 
+    override fun onDestroy() {
+        AutofillBridge.releaseBackgroundLock()
+        super.onDestroy()
+    }
+
     private fun readIds(key: String): List<AutofillId> =
         IntentCompat.getParcelableArrayListExtra(intent, key, AutofillId::class.java).orEmpty()
+
+    private fun diag(message: String) {
+        try {
+            appendLog(this, LogEvents.AUTOFILL, message)
+        } catch (_: Exception) {
+        }
+    }
 
     private fun beginSelfHealCipher(): Cipher? = try {
         vaultStore.beginBiometricDecrypt()
@@ -149,6 +165,7 @@ class AutofillAuthActivity : ComponentActivity() {
 
             override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                 authenticating = false
+                diag("认证失败：code=$errorCode msg=$errString selfHeal=$selfHeal")
                 finishCancel()
             }
         }
@@ -174,8 +191,18 @@ class AutofillAuthActivity : ComponentActivity() {
     private fun loadAccountAndReply() {
         val acc = loadFreshAccount(accountId)
         if (acc == null) {
-            Toast.makeText(this, getString(R.string.autofill_session_invalid), Toast.LENGTH_SHORT).show()
-            finishCancel()
+            diag("解锁态填充降级：会话失效（dek 已被后台锁定清除），尝试自愈")
+            selfHeal = true
+            val cipher = beginSelfHealCipher()
+            if (cipher != null) {
+                promptBiometric(selfHeal = true, cipher = cipher)
+            } else if (vaultStore.biometricCiphertext() != null) {
+                diag("自愈失败：biometric cipher 初始化异常（指纹变更后 KEK 失效）")
+                Toast.makeText(this, getString(R.string.autofill_selfheal_need_unlock), Toast.LENGTH_SHORT).show()
+                finishCancel()
+            } else {
+                showPasswordEntry()
+            }
             return
         }
         replyFilled(listOf(acc))
@@ -206,6 +233,7 @@ class AutofillAuthActivity : ComponentActivity() {
             AutofillMatcher.buildDatasets(accounts) { acc -> buildFilledDatasetFor(acc) }
         }.getOrNull().orEmpty()
         if (datasets.isEmpty()) {
+            diag("填充回复失败：dataset 构建为空（ids 全空或异常）")
             finishCancel()
             return
         }

@@ -43,6 +43,22 @@ internal object AutofillBridge {
     var active: Boolean by mutableStateOf(false)
         private set
 
+    // 自动填充认证呼起期间挂起后台锁定，防止认证中途 dek 被清导致填充失败
+    @Volatile
+    private var authHoldCount: Int = 0
+
+    fun holdBackgroundLock() {
+        synchronized(this) { authHoldCount += 1 }
+    }
+
+    fun releaseBackgroundLock() {
+        synchronized(this) {
+            if (authHoldCount > 0) authHoldCount -= 1
+        }
+    }
+
+    fun isBackgroundLockHeld(): Boolean = synchronized(this) { authHoldCount > 0 }
+
     fun enable(context: Context, accounts: List<Account>, dekCopy: ByteArray) {
         snapshot = accounts.map { it.toAutofillAccountLight() }
         val old = dek
